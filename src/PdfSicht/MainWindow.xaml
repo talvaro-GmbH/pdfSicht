@@ -1,0 +1,96 @@
+<Window x:Class="PdfSicht.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:PdfSicht"
+        Title="PdfSicht"
+        Width="1000" Height="820" MinWidth="420" MinHeight="300"
+        Background="#525659"
+        UseLayoutRounding="True"
+        AllowDrop="True"
+        Icon="Assets/PdfSicht.ico"
+        WindowStartupLocation="CenterScreen">
+
+    <DockPanel>
+        <Border x:Name="Toolbar" DockPanel.Dock="Top" Background="{StaticResource ToolbarBrush}" Padding="6,4">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: file -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="OpenButton" Style="{StaticResource ToolButton}" Content="&#xE8E5;"
+                            ToolTip="Öffnen (Strg+O)" Click="OpenButton_Click" />
+                    <TextBlock x:Name="FileNameText" Style="{StaticResource ToolLabel}" Margin="6,0,8,0"
+                               TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                </StackPanel>
+
+                <!-- Centre: navigation + zoom -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="PrevButton" Style="{StaticResource ToolButton}" Content="&#xE70E;"
+                            ToolTip="Vorherige Seite (Bild ↑ / ←)" Click="PrevButton_Click" />
+                    <TextBox x:Name="PageBox" Style="{StaticResource ToolTextBox}" Width="48"
+                             ToolTip="Seitennummer eingeben und Enter drücken (Strg+G)"
+                             KeyDown="PageBox_KeyDown" GotKeyboardFocus="SelectAllOnFocus" LostKeyboardFocus="PageBox_LostFocus" />
+                    <TextBlock x:Name="PageCountText" Style="{StaticResource ToolLabel}" Margin="6,0" Text="/ 0" />
+                    <Button x:Name="NextButton" Style="{StaticResource ToolButton}" Content="&#xE70D;"
+                            ToolTip="Nächste Seite (Bild ↓ / →)" Click="NextButton_Click" />
+
+                    <Border Style="{StaticResource ToolSeparator}" />
+
+                    <Button x:Name="ZoomOutButton" Style="{StaticResource ToolButton}" Content="&#xE71F;"
+                            ToolTip="Verkleinern (Strg+−)" Click="ZoomOutButton_Click" />
+                    <TextBox x:Name="ZoomBox" Style="{StaticResource ToolTextBox}" Width="58"
+                             ToolTip="Zoomstufe in Prozent eingeben und Enter drücken"
+                             KeyDown="ZoomBox_KeyDown" GotKeyboardFocus="SelectAllOnFocus" LostKeyboardFocus="ZoomBox_LostFocus" />
+                    <Button x:Name="ZoomMenuButton" Style="{StaticResource ToolButton}" Content="&#xE70D;" FontSize="10" MinWidth="22" Padding="4,0"
+                            ToolTip="Zoomstufen" Click="ZoomMenuButton_Click" />
+                    <Button x:Name="ZoomInButton" Style="{StaticResource ToolButton}" Content="&#xE8A3;"
+                            ToolTip="Vergrößern (Strg++)" Click="ZoomInButton_Click" />
+                    <ToggleButton x:Name="FitWidthButton" Style="{StaticResource ToolToggle}" Content="&#xE799;"
+                                  ToolTip="Seitenbreite (Strg+2)" Click="FitWidthButton_Click" />
+                    <ToggleButton x:Name="FitPageButton" Style="{StaticResource ToolToggle}" Content="&#xE9A6;"
+                                  ToolTip="Ganze Seite (Strg+0)" Click="FitPageButton_Click" />
+
+                    <Border Style="{StaticResource ToolSeparator}" />
+
+                    <Button x:Name="RotateButton" Style="{StaticResource ToolButton}" Content="&#xE7AD;"
+                            ToolTip="Im Uhrzeigersinn drehen (Strg+R)" Click="RotateButton_Click" />
+                </StackPanel>
+
+                <!-- Right: status + window -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusText" Style="{StaticResource ToolLabel}" Margin="8,0" Foreground="#9AA0A6"
+                               TextTrimming="CharacterEllipsis" MaxWidth="260" />
+                    <Button x:Name="ReloadButton" Style="{StaticResource ToolButton}" Content="&#xE72C;"
+                            ToolTip="Neu laden (F5) – Änderungen an der Datei werden automatisch übernommen" Click="ReloadButton_Click" />
+                    <Button x:Name="FullScreenButton" Style="{StaticResource ToolButton}" Content="&#xE740;"
+                            ToolTip="Vollbild (F11)" Click="FullScreenButton_Click" />
+                    <Button x:Name="MenuButton" Style="{StaticResource ToolButton}" Content="&#xE712;"
+                            ToolTip="Weitere Optionen" Click="MenuButton_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid>
+            <local:PdfView x:Name="View" />
+
+            <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                <TextBlock Text="&#xE8E5;" FontFamily="{StaticResource IconFont}" FontSize="56" Foreground="#9AA0A6"
+                           HorizontalAlignment="Center" Margin="0,0,0,16" />
+                <TextBlock Text="PDF-Datei hierher ziehen" Foreground="#E8EAED" FontSize="18" HorizontalAlignment="Center" />
+                <TextBlock Text="oder mit Strg+O öffnen" Foreground="#BDC1C6" FontSize="14" HorizontalAlignment="Center" Margin="0,6,0,0" />
+            </StackPanel>
+
+            <Border x:Name="MessagePanel" Visibility="Collapsed" Background="#CC202124" CornerRadius="6" Padding="24,18"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
+                <StackPanel>
+                    <TextBlock x:Name="MessageTitle" Foreground="#F28B82" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock x:Name="MessageText" Foreground="#E8EAED" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>
