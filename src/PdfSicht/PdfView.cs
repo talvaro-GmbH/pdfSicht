@@ -43,7 +43,7 @@ public sealed class PdfView : UserControl
     private PdfiumDocument? _doc;
     private int _generation;
     private double _zoom = 1.0;
-    private ZoomMode _zoomMode = ZoomMode.FitWidth;
+    private ZoomMode _zoomMode = ZoomMode.FitPage;
     private int _rotation; // clockwise quarter turns
     private double _dpi = 1.0; // device pixels per DIP
 
@@ -134,7 +134,7 @@ public sealed class PdfView : UserControl
         {
             ClearVisuals();
             _rotation = 0;
-            _zoomMode = ZoomMode.FitWidth;
+            _zoomMode = ZoomMode.FitPage;
         }
         else
         {

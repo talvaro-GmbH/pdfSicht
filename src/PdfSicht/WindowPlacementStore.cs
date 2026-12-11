@@ -163,10 +163,22 @@ internal static partial class WindowPlacementStore
             if (hwnd == IntPtr.Zero) return;
             var wp = WINDOWPLACEMENT.Create();
             if (!GetWindowPlacement(hwnd, ref wp)) return;
-            var n = wp.rcNormalPosition;
-            if (n.Width <= 0 || n.Height <= 0) return;
             bool maximized = maximizedOverride ?? (wp.showCmd == SW_SHOWMAXIMIZED ||
                 (wp.showCmd == SW_SHOWMINIMIZED && (wp.flags & WPF_RESTORETOMAXIMIZED) != 0));
+            var n = wp.rcNormalPosition;
+            // A window docked with Snap (drag to the screen edge, Win+arrow, snap layouts) counts as
+            // "normal", but rcNormalPosition still holds its bounds from before snapping. Remember
+            // where it actually is instead (screen coordinates, converted to workspace coordinates).
+            if (maximizedOverride == null && wp.showCmd == SW_SHOWNORMAL && GetWindowRect(hwnd, out var actual))
+            {
+                var mi = MONITORINFO.Create();
+                if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ref mi))
+                {
+                    int dx = mi.rcWork.Left - mi.rcMonitor.Left, dy = mi.rcWork.Top - mi.rcMonitor.Top;
+                    n = new RECT { Left = actual.Left - dx, Top = actual.Top - dy, Right = actual.Right - dx, Bottom = actual.Bottom - dy };
+                }
+            }
+            if (n.Width <= 0 || n.Height <= 0) return;
 
             using var key = Registry.CurrentUser.CreateSubKey(KeyPath);
             key.SetValue("Left", n.Left);
@@ -202,6 +214,7 @@ internal static partial class WindowPlacementStore
     // ------------------------------------------------------------------ Win32
 
     private const int SW_HIDE = 0;
+    private const int SW_SHOWNORMAL = 1;
     private const int SW_SHOWMINIMIZED = 2;
     private const int SW_SHOWMAXIMIZED = 3;
     private const int WPF_RESTORETOMAXIMIZED = 2;
