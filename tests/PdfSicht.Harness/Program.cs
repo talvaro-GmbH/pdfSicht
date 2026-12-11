@@ -30,6 +30,7 @@ internal static class Program
     private static int Main()
     {
         string mode = Environment.GetEnvironmentVariable("HARNESS_MODE") ?? "ui";
+        WindowPlacementStore.Enabled = false; // fixed window size for snapshots; keep the user's saved position
         var app = new App();
         app.InitializeComponent();
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;

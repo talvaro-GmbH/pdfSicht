@@ -61,6 +61,8 @@ public partial class MainWindow : Window
             StatusText.Text = "";
         };
 
+        WindowPlacementStore.Attach(this, () => _isFullScreen ? _savedState == WindowState.Maximized : null);
+
         View.StateChanged += (_, _) => UpdateUi();
         PreviewKeyDown += OnWindowPreviewKeyDown;
         DragOver += OnDragOver;

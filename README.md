@@ -6,6 +6,8 @@ Portable WPF-Anwendung (.NET 10, C#): **eine EXE, etwa 8 MB**, keine Installatio
 ## Funktionen
 
 - Jede PDF-Datei wird in einem **eigenen Fenster** angezeigt (Doppelklick im Explorer, Kommandozeile oder Drag & Drop).
+- **Fensterposition wird gemerkt**: Position, Größe und Maximiert-Zustand beim Schließen (in `HKCU\Software\PdfSicht\Window`). Neue Fenster
+  öffnen dort, liegt dort schon ein PdfSicht-Fenster, versetzt. Ist der Monitor nicht mehr vorhanden, wird das Fenster auf einen sichtbaren Bildschirm geholt.
 - **Automatisches Neuladen**: Wird die geöffnete PDF-Datei von einem anderen Programm neu geschrieben
   (z. B. LaTeX, Reporting, „Als PDF speichern“), übernimmt PdfSicht die Änderung. Scrollposition und Zoom bleiben dabei erhalten.
   Die Datei wird **nie gesperrt**: PdfSicht liest sie komplett in den Speicher.
