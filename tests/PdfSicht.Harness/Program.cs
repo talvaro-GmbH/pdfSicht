@@ -31,6 +31,7 @@ internal static class Program
     {
         string mode = Environment.GetEnvironmentVariable("HARNESS_MODE") ?? "ui";
         WindowPlacementStore.Enabled = false; // fixed window size for snapshots; keep the user's saved position
+        PdfSicht.Printing.PrintSettingsStore.Enabled = false; // neither use nor overwrite the user's print settings
         var app = new App();
         app.InitializeComponent();
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -80,6 +81,7 @@ internal static class Program
         await Task.Delay(300);
 
         var view = w.View;
+        PrintWindow? dlg = null;
         foreach (var raw in script.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             var step = raw.Trim();
@@ -162,15 +164,207 @@ internal static class Program
                                           $"mem {GC.GetTotalMemory(false) / 1048576} MB managed, {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private");
                         break;
                     }
+                case "printdlg": // opens the print dialog (non-modal, off-screen) with "Microsoft Print to PDF"
+                    {
+                        var cur = view.Document!;
+                        var pd = await PdfiumThread.InvokeAsync(() => PdfiumDocument.Load(cur.Data, cur.Password));
+                        dlg = new PrintWindow(pd, view.CurrentPage, Path.GetFileName(w.FilePath ?? "test.pdf"))
+                        {
+                            Owner = w, WindowStartupLocation = WindowStartupLocation.Manual, Left = -6000, Top = 0,
+                        };
+                        dlg.Show();
+                        await dlg.PrinterReady; // whatever printer is the default: only queried, never printed to
+                        await dlg.SelectPrinterAsync(PrintTests.PdfPrinter);
+                        await Task.Delay(300); // preview renders
+                        break;
+                    }
+                case "dlgset": // dlgset:key=value
+                    {
+                        var kv = arg.Split('=', 2);
+                        var d = dlg!;
+                        switch (kv[0])
+                        {
+                            case "range": d.RangeBox.Text = kv[1]; break;
+                            case "all": d.AllPagesRadio.IsChecked = true; break;
+                            case "current": d.CurrentPageRadio.IsChecked = true; break;
+                            case "copies": d.CopiesBox.Text = kv[1]; break;
+                            case "collate": d.CollateBox.IsChecked = kv[1] == "1"; Click(d.CollateBox); break;
+                            case "gray": d.GrayscaleBox.IsChecked = kv[1] == "1"; Click(d.GrayscaleBox); break;
+                            case "border": d.BorderBox.IsChecked = kv[1] == "1"; Click(d.BorderBox); break;
+                            case "reverse": d.ReverseBox.IsChecked = kv[1] == "1"; Click(d.ReverseBox); break;
+                            case "subset": d.SubsetBox.SelectedIndex = int.Parse(kv[1], CultureInfo.InvariantCulture); break;
+                            case "persheet": d.PerSheetBox.SelectedIndex = Array.IndexOf(PdfSicht.Printing.PrintLayout.PagesPerSheetChoices, int.Parse(kv[1], CultureInfo.InvariantCulture)); break;
+                            case "scaling": d.ScalingBox.SelectedIndex = int.Parse(kv[1], CultureInfo.InvariantCulture); break;
+                            case "scale": d.CustomScaleBox.Text = kv[1]; break;
+                            case "orientation": d.OrientationBox.SelectedIndex = int.Parse(kv[1], CultureInfo.InvariantCulture); break;
+                            case "sheet": for (int i = 0; i < int.Parse(kv[1], CultureInfo.InvariantCulture); i++) d.NextSheetButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); break;
+                            default: Fail("unknown dialog setting " + kv[0]); break;
+                        }
+                        await Task.Delay(250);
+                        break;
+                    }
+                case "dlgexpect": // dlgexpect:key=value (~ = contains)
+                    {
+                        var kv = arg.Split('=', 2);
+                        var d = dlg!;
+                        string actual = kv[0] switch
+                        {
+                            "sheets" => d.SheetCount.ToString(CultureInfo.InvariantCulture),
+                            "error" => d.ErrorMessage,
+                            "canprint" => d.CanPrint.ToString(),
+                            "summary" => d.SummaryText.Text,
+                            "sheettext" => d.SheetText.Text,
+                            "landscape" => (d.Layout?.Landscape ?? false).ToString(),
+                            "printer" => (d.PrinterBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "",
+                            "thumbs" => CountImages(d.PaperCanvas).ToString(CultureInfo.InvariantCulture),
+                            "asimage" => $"{d.AsImageBox.IsChecked}/{d.AsImageBox.IsEnabled}",
+                            "gray" => $"{d.GrayscaleBox.IsChecked}/{d.GrayscaleBox.IsEnabled}",
+                            "duplex" => $"{d.DuplexBox.SelectedIndex}/{d.DuplexBox.IsEnabled}",
+                            "permission" => d.PermissionText.Visibility == Visibility.Visible ? d.PermissionText.Text : "",
+                            _ => "?",
+                        };
+                        bool ok = kv[1].StartsWith('~') ? actual.Contains(kv[1][1..], StringComparison.Ordinal) : actual == kv[1];
+                        Check(ok, $"dialog {kv[0]} = '{actual}' (expected '{kv[1]}')");
+                        break;
+                    }
+                case "dlgsnap": Snap(dlg!, Path.Combine(outDir, arg + ".png")); break;
+                case "dlgprint": // dlgprint:file.pdf|expectedPages  (only ever to "Microsoft Print to PDF")
+                    {
+                        var parts = arg.Split('|');
+                        var d = dlg!;
+                        if ((d.PrinterBox.SelectedItem as ComboBoxItem)?.Tag as string != PrintTests.PdfPrinter)
+                        {
+                            Fail("refusing to print: selected printer is not " + PrintTests.PdfPrinter);
+                            break;
+                        }
+                        string file = Path.GetFullPath(parts[0]);
+                        if (File.Exists(file)) File.Delete(file);
+                        d.OutputFileOverride = file;
+                        var sw2 = Stopwatch.StartNew();
+                        bool printed = await d.PrintAsync();
+                        Check(printed, $"dialog printed ({sw2.ElapsedMilliseconds} ms), message '{d.ResultMessage}'");
+                        var outDoc = await PrintTests.WaitForOutput(file);
+                        Check(outDoc != null, "dialog output file readable");
+                        if (outDoc != null)
+                        {
+                            Check(parts.Length < 2 || outDoc.PageCount.ToString(CultureInfo.InvariantCulture) == parts[1],
+                                $"dialog output has {outDoc.PageCount} pages (expected {(parts.Length > 1 ? parts[1] : "?")})");
+                            await PdfiumThread.InvokeAsync(() => { outDoc.Dispose(); return 0; });
+                        }
+                        Check(!d.IsVisible, "dialog closed after printing");
+                        dlg = null;
+                        break;
+                    }
+                case "dlgclose":
+                    dlg?.Close();
+                    dlg = null;
+                    break;
+                case "dlgprinter": // switches the printer (only queried: printing is guarded separately)
+                    await dlg!.SelectPrinterAsync(arg);
+                    await Task.Delay(200);
+                    break;
+                case "dlgprintcancel": // dlgprintcancel:file.pdf|close  – cancel (or close the dialog) while the job runs
+                    {
+                        var parts = arg.Split('|');
+                        var d = dlg!;
+                        if ((d.PrinterBox.SelectedItem as ComboBoxItem)?.Tag as string != PrintTests.PdfPrinter)
+                        {
+                            Fail("refusing to print: selected printer is not " + PrintTests.PdfPrinter);
+                            break;
+                        }
+                        d.OutputFileOverride = Path.GetFullPath(parts[0]);
+                        var job = d.PrintAsync();
+                        for (int i = 0; i < 200 && d.Progress.Value < 2; i++) await Task.Delay(20);
+                        Check(d.Progress.Value >= 2 && !job.IsCompleted, $"job running (progress {d.Progress.Value}/{d.Progress.Maximum})");
+                        bool close = parts.Length > 1 && parts[1] == "close";
+                        if (close) d.Close(); else Click(d.CancelButton);
+                        bool printed = await job;
+                        Check(!printed && d.ResultMessage == "Drucken abgebrochen", $"job cancelled, message '{d.ResultMessage}'");
+                        if (close)
+                        {
+                            Check(!d.IsVisible, "dialog closed after the job was aborted");
+                            dlg = null;
+                        }
+                        else
+                        {
+                            Check(d.IsVisible && d.CanPrint && d.OptionsPanel.IsEnabled, "dialog stays open and usable after cancelling");
+                        }
+                        break;
+                    }
+                case "dlgprops": // opens the driver's own settings dialog; a helper thread confirms it with OK
+                    {
+                        var d = dlg!;
+                        var known = DialogCloser.TopLevelWindows();
+                        string? seen = null;
+                        var closer = new System.Threading.Thread(() => seen = DialogCloser.CloseNewDialog(known, 15000)) { IsBackground = true };
+                        closer.Start();
+                        var sw3 = Stopwatch.StartNew();
+                        Click(d.PropertiesButton); // modal until the helper closes it
+                        closer.Join();
+                        Check(seen != null, $"driver settings dialog appeared and was confirmed: {seen} ({sw3.ElapsedMilliseconds} ms)");
+                        await Task.Delay(500);
+                        Check(d.CanPrint, "dialog still ready to print after driver settings");
+                        break;
+                    }
+                case "mainprint": // mainprint:file.pdf|pages  – the real path: main window -> modal dialog -> status message
+                    {
+                        var parts = arg.Split('|');
+                        string file = Path.GetFullPath(parts[0]);
+                        if (File.Exists(file)) File.Delete(file);
+                        var method = typeof(MainWindow).GetMethod("ShowPrintDialogAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+                        var task = (Task)method.Invoke(w, null)!;
+                        PrintWindow? pw = null;
+                        for (int i = 0; i < 100 && pw == null; i++)
+                        {
+                            await Task.Delay(100);
+                            pw = Application.Current.Windows.OfType<PrintWindow>().FirstOrDefault(x => x.IsVisible);
+                        }
+                        Check(pw != null, "print dialog opened modally from the main window");
+                        if (pw == null) break;
+                        await pw.PrinterReady;
+                        await pw.SelectPrinterAsync(PrintTests.PdfPrinter);
+                        if ((pw.PrinterBox.SelectedItem as ComboBoxItem)?.Tag as string != PrintTests.PdfPrinter)
+                        {
+                            Fail("refusing to print: selected printer is not " + PrintTests.PdfPrinter);
+                            pw.Close();
+                            await task;
+                            break;
+                        }
+                        pw.OutputFileOverride = file;
+                        bool ok = await pw.PrintAsync();
+                        await task;
+                        Check(ok && !pw.IsVisible, "printed and dialog closed");
+                        var outDoc = await PrintTests.WaitForOutput(file);
+                        Check(outDoc != null && (parts.Length < 2 || outDoc.PageCount.ToString(CultureInfo.InvariantCulture) == parts[1]),
+                            $"main window print output has {outDoc?.PageCount} pages (expected {(parts.Length > 1 ? parts[1] : "?")})");
+                        if (outDoc != null) await PdfiumThread.InvokeAsync(() => { outDoc.Dispose(); return 0; });
+                        break;
+                    }
                 default:
                     Fail("unknown step " + step);
                     break;
             }
         }
+        dlg?.Close();
         w.Close();
     }
 
-    private static void Snap(Window w, string path)
+    private static void Click(System.Windows.Controls.Primitives.ButtonBase b) =>
+        b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+    private static int CountImages(DependencyObject parent)
+    {
+        int n = 0;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var c = VisualTreeHelper.GetChild(parent, i);
+            if (c is Image { Source: not null }) n++;
+            n += CountImages(c);
+        }
+        return n;
+    }
+
+    internal static void Snap(Window w, string path)
     {
         var root = (FrameworkElement)w.Content;
         var dpi = VisualTreeHelper.GetDpi(w);
@@ -257,6 +451,8 @@ internal static class Program
         // Thread-affinity guard
         Check(Throws(() => PdfiumDocument.Load(bytes, null)), "Load off the PDFium thread throws");
 
+        await PrintTests.Run(dir, Check);
+
         Console.WriteLine("registry:");
         if (Environment.GetEnvironmentVariable("HARNESS_REGISTRY") == "1")
         {
@@ -283,26 +479,26 @@ internal static class Program
         try { a(); return false; } catch (InvalidOperationException) { return true; }
     }
 
-    private static byte[] Pixels(BitmapSource b, Int32Rect r)
+    internal static byte[] Pixels(BitmapSource b, Int32Rect r)
     {
         var px = new byte[r.Width * r.Height * 4];
         b.CopyPixels(r, px, r.Width * 4, 0);
         return px;
     }
 
-    private static bool IsReddish(BitmapSource b, int x, int y)
+    internal static bool IsReddish(BitmapSource b, int x, int y)
     {
         var p = Pixels(b, new Int32Rect(x, y, 1, 1)); // BGRx
         return p[2] > 150 && p[1] < 100 && p[0] < 100;
     }
 
-    private static bool IsWhite(BitmapSource b, int x, int y)
+    internal static bool IsWhite(BitmapSource b, int x, int y)
     {
         var p = Pixels(b, new Int32Rect(x, y, 1, 1));
         return p[0] > 250 && p[1] > 250 && p[2] > 250;
     }
 
-    private static int CountDark(BitmapSource b, Int32Rect r)
+    internal static int CountDark(BitmapSource b, Int32Rect r)
     {
         var p = Pixels(b, r);
         int n = 0;
@@ -310,7 +506,7 @@ internal static class Program
         return n;
     }
 
-    private static void Save(BitmapSource b, string path)
+    internal static void Save(BitmapSource b, string path)
     {
         var enc = new PngBitmapEncoder();
         enc.Frames.Add(BitmapFrame.Create(b));

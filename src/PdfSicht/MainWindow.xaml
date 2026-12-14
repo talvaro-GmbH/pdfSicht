@@ -23,6 +23,8 @@
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="OpenButton" Style="{StaticResource ToolButton}" Content="&#xE8E5;"
                             ToolTip="Öffnen (Strg+O)" Click="OpenButton_Click" />
+                    <Button x:Name="PrintToolButton" Style="{StaticResource ToolButton}" Content="&#xE749;"
+                            ToolTip="Drucken (Strg+P)" Click="PrintToolButton_Click" />
                     <TextBlock x:Name="FileNameText" Style="{StaticResource ToolLabel}" Margin="6,0,8,0"
                                TextTrimming="CharacterEllipsis" MaxWidth="320" />
                 </StackPanel>

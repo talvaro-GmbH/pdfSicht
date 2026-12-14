@@ -23,6 +23,16 @@ internal static unsafe partial class PdfiumNative
 
     // Render flags
     public const int FPDF_ANNOT = 0x01;
+    public const int FPDF_GRAYSCALE = 0x08;
+    public const int FPDF_PRINTING = 0x800;
+
+    // FPDFPage_Flatten
+    public const int FLAT_PRINT = 1;
+    public const int FLATTEN_SUCCESS = 1;
+
+    // Document permissions (PDF 32000-1, table 22)
+    public const uint PDF_PERM_PRINT = 1 << 2;
+    public const uint PDF_PERM_PRINT_HIGH_QUALITY = 1 << 11;
 
     // Bitmap formats
     public const int FPDFBitmap_BGRx = 3; // 0 unknown, 1 gray, 2 BGR, 3 BGRx, 4 BGRA
@@ -63,6 +73,24 @@ internal static unsafe partial class PdfiumNative
     [LibraryImport(Lib)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvStdcall) })]
     public static partial void FPDF_RenderPageBitmap(IntPtr bitmap, IntPtr page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags);
+
+    /// <summary>Renders a page onto a GDI device context (Windows only), e.g. a printer DC.</summary>
+    [LibraryImport(Lib)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvStdcall) })]
+    public static partial void FPDF_RenderPage(IntPtr dc, IntPtr page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags);
+
+    /// <summary>Merges annotation/form field appearances into the page content. Reload the page afterwards.</summary>
+    [LibraryImport(Lib)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvStdcall) })]
+    public static partial int FPDFPage_Flatten(IntPtr page, int flag);
+
+    [LibraryImport(Lib)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvStdcall) })]
+    public static partial uint FPDF_GetDocPermissions(IntPtr document);
+
+    [LibraryImport(Lib)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvStdcall) })]
+    public static partial int FPDF_GetSecurityHandlerRevision(IntPtr document);
 
     [LibraryImport(Lib)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvStdcall) })]

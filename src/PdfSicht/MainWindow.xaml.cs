@@ -351,7 +351,7 @@ public partial class MainWindow : Window
         PrevButton.IsEnabled = hasDoc && View.CurrentPage > 0;
         NextButton.IsEnabled = hasDoc && View.CurrentPage < count - 1;
         PageBox.IsEnabled = hasDoc;
-        foreach (var c in new UIElement[] { ZoomOutButton, ZoomInButton, ZoomBox, ZoomMenuButton, FitWidthButton, FitPageButton, RotateButton, ReloadButton })
+        foreach (var c in new UIElement[] { ZoomOutButton, ZoomInButton, ZoomBox, ZoomMenuButton, FitWidthButton, FitPageButton, RotateButton, ReloadButton, PrintToolButton })
             c.IsEnabled = hasDoc;
         ZoomOutButton.IsEnabled = hasDoc && View.Zoom > PdfView.MinZoom + 1e-6;
         ZoomInButton.IsEnabled = hasDoc && View.Zoom < PdfView.MaxZoom - 1e-6;
@@ -392,6 +392,67 @@ public partial class MainWindow : Window
         }
         if (dlg.ShowDialog(this) == true)
             _ = OpenFileAsync(dlg.FileName);
+    }
+
+    /// <summary>Full path of the displayed file, or null.</summary>
+    internal string? FilePath => View.Document != null ? _filePath : null;
+
+    private bool _printDialogOpen;
+
+    /// <summary>Opens the print dialog for the displayed document (Ctrl+P).</summary>
+    private async Task ShowPrintDialogAsync()
+    {
+        var current = View.Document;
+        if (current == null || _filePath == null || _printDialogOpen || _isClosed) return;
+        if (current.PrintPermission == PrintPermission.Denied)
+        {
+            MessageBox.Show(this, "Der Ersteller dieses Dokuments hat das Drucken nicht erlaubt.", "Drucken",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        _printDialogOpen = true;
+        try
+        {
+            // The dialog works on a document instance of its own: an automatic reload of the
+            // file while the dialog is open must not pull the pages away from under it.
+            PdfiumDocument doc;
+            try
+            {
+                doc = await PdfiumThread.InvokeAsync(() => PdfiumDocument.Load(current.Data, current.Password));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Das Dokument kann nicht gedruckt werden:\n" + ex.Message, "Drucken",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (_isClosed)
+            {
+                PdfiumThread.Post(doc.Dispose);
+                return;
+            }
+
+            PrintWindow dialog;
+            try
+            {
+                dialog = new PrintWindow(doc, View.CurrentPage, Path.GetFileName(_filePath)) { Owner = this };
+            }
+            catch (Exception ex)
+            {
+                PdfiumThread.Post(doc.Dispose); // otherwise owned (and disposed) by the dialog
+                MessageBox.Show(this, "Der Druckdialog konnte nicht geöffnet werden:\n" + ex.Message, "Drucken",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            dialog.ShowModal();
+            if (!_isClosed && dialog.ResultMessage is { } message) ShowStatus(message);
+        }
+        finally
+        {
+            _printDialogOpen = false;
+            if (!_isClosed) View.FocusView();
+        }
     }
 
     private void Reload()
@@ -443,6 +504,7 @@ public partial class MainWindow : Window
                 case Key.O: ShowOpenDialog(); break;
                 case Key.N: App.StartNewInstance(null); break;
                 case Key.W: Close(); break;
+                case Key.P when hasDoc: _ = ShowPrintDialogAsync(); break;
                 case Key.G when hasDoc: PageBox.Focus(); break;
                 case Key.R when hasDoc: View.Rotate(clockwise: !shift); break;
                 case Key.OemPlus or Key.Add when hasDoc: View.ZoomStep(zoomIn: true); break;
@@ -487,6 +549,7 @@ public partial class MainWindow : Window
     // ------------------------------------------------------------------ toolbar handlers
 
     private void OpenButton_Click(object sender, RoutedEventArgs e) => ShowOpenDialog();
+    private void PrintToolButton_Click(object sender, RoutedEventArgs e) => _ = ShowPrintDialogAsync();
     private void PrevButton_Click(object sender, RoutedEventArgs e) => View.PreviousPage();
     private void NextButton_Click(object sender, RoutedEventArgs e) => View.NextPage();
     private void ZoomOutButton_Click(object sender, RoutedEventArgs e) => View.ZoomStep(zoomIn: false);
@@ -568,6 +631,7 @@ public partial class MainWindow : Window
         if (_filePath != null && View.Document != null)
         {
             string path = _filePath;
+            AddItem(menu, "Drucken …", () => _ = ShowPrintDialogAsync(), "Strg+P");
             AddItem(menu, "Im Explorer anzeigen", () =>
             {
                 try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false }); }
@@ -597,6 +661,7 @@ public partial class MainWindow : Window
             $"PdfSicht {version} – leichtgewichtiger PDF-Viewer (Rendering: PDFium)\n\n" +
             "Strg+O\tÖffnen\n" +
             "Strg+N\tNeues Fenster\n" +
+            "Strg+P\tDrucken\n" +
             "Strg+W\tFenster schließen\n" +
             "F5\tNeu laden (geschieht bei Dateiänderungen automatisch)\n" +
             "F11\tVollbild (Esc beendet)\n\n" +

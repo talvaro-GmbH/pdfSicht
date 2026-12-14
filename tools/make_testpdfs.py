@@ -57,4 +57,10 @@ doc.save(os.path.join(out, "1000_seiten.pdf"))
 # 7) Umlaute/Leerzeichen im Dateinamen
 doc = fitz.open(); p = doc.new_page(); page_text(p, "Umlaut-Dateiname", 1)
 doc.save(os.path.join(out, "Prüfung mit Leerzeichen äöü.pdf"))
+# 8) Druckbeschraenkungen (Eigentuemer-Kennwort, ohne Benutzerkennwort zu oeffnen)
+perm_all = fitz.PDF_PERM_ACCESSIBILITY | fitz.PDF_PERM_COPY | fitz.PDF_PERM_ANNOTATE | fitz.PDF_PERM_FORM | fitz.PDF_PERM_MODIFY
+doc = fitz.open(); p = doc.new_page(); page_text(p, "Drucken verboten", 1)
+doc.save(os.path.join(out, "keindruck.pdf"), encryption=fitz.PDF_ENCRYPT_AES_128, owner_pw="owner", permissions=perm_all)
+doc = fitz.open(); p = doc.new_page(); page_text(p, "Nur niedrige Aufloesung", 1)
+doc.save(os.path.join(out, "druck_niedrig.pdf"), encryption=fitz.PDF_ENCRYPT_AES_128, owner_pw="owner", permissions=perm_all | fitz.PDF_PERM_PRINT)
 print("ok")

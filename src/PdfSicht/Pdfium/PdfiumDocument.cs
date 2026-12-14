@@ -15,6 +15,14 @@ internal sealed class PdfPasswordRequiredException(bool passwordWasGiven)
 
 internal sealed class PdfLoadException(string message) : Exception(message);
 
+internal enum PrintPermission
+{
+    Allowed,
+    /// <summary>Only a low-resolution printout is permitted (PDF permission bit 12 missing).</summary>
+    LowResolution,
+    Denied,
+}
+
 /// <summary>
 /// A PDF document loaded from memory. The source file is not kept open, so it can be
 /// overwritten by other programs while it is displayed.
@@ -54,6 +62,14 @@ internal sealed class PdfiumDocument : IDisposable
             _pageSizes[i] = new Size(w, h);
         }
 
+        // Permissions only restrict anything in encrypted documents (opened with the user
+        // password); PDFium reports all bits set otherwise.
+        uint permissions = PdfiumNative.FPDF_GetDocPermissions(doc);
+        int revision = PdfiumNative.FPDF_GetSecurityHandlerRevision(doc);
+        PrintPermission = (permissions & PdfiumNative.PDF_PERM_PRINT) == 0 ? PrintPermission.Denied
+            : revision >= 3 && (permissions & PdfiumNative.PDF_PERM_PRINT_HIGH_QUALITY) == 0 ? PrintPermission.LowResolution
+            : PrintPermission.Allowed;
+
         // Form environment: makes PDFium draw interactive form fields (incl. their values).
         // A zero-filled FPDF_FORMFILLINFO (version 1) without any callbacks is valid; PDFium
         // checks every callback pointer before invoking it.
@@ -67,6 +83,8 @@ internal sealed class PdfiumDocument : IDisposable
     public string? Password { get; }
     public int PageCount => _pageSizes.Length;
     public bool IsDisposed => _doc == IntPtr.Zero;
+    /// <summary>Whether the document's author allows printing. Thread-safe (immutable after load).</summary>
+    public PrintPermission PrintPermission { get; }
 
     /// <summary>Page size in PDF points. Thread-safe (immutable after load).</summary>
     public Size GetPageSize(int index) => _pageSizes[index];
@@ -160,6 +178,103 @@ internal sealed class PdfiumDocument : IDisposable
         {
             if (bitmap != IntPtr.Zero) PdfiumNative.FPDFBitmap_Destroy(bitmap);
             if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    /// <summary>
+    /// Prints a page as vector graphics onto a GDI device context (printer). The rectangle is in
+    /// device pixels relative to the DC origin. Annotations and form fields are flattened into
+    /// the page first (only those marked as printable), so use a document instance dedicated to
+    /// printing: the flattening changes it.
+    /// </summary>
+    /// <param name="rotation">Additional clockwise rotation in quarter turns (0..3).</param>
+    public bool PrintPage(IntPtr dc, int pageIndex, int x, int y, int width, int height, int rotation, bool grayscale)
+    {
+        EnsurePdfiumThread();
+        if (IsDisposed || pageIndex < 0 || pageIndex >= PageCount || width <= 0 || height <= 0) return false;
+        EvictPage(pageIndex); // never flatten a page the form environment knows about
+
+        IntPtr page = PdfiumNative.FPDF_LoadPage(_doc, pageIndex);
+        if (page == IntPtr.Zero) return false;
+        try
+        {
+            if (PdfiumNative.FPDFPage_Flatten(page, PdfiumNative.FLAT_PRINT) == PdfiumNative.FLATTEN_SUCCESS)
+            {
+                // The flattened content only shows up in a freshly loaded page.
+                PdfiumNative.FPDF_ClosePage(page);
+                page = PdfiumNative.FPDF_LoadPage(_doc, pageIndex);
+                if (page == IntPtr.Zero) return false;
+            }
+            int flags = PdfiumNative.FPDF_ANNOT | PdfiumNative.FPDF_PRINTING | (grayscale ? PdfiumNative.FPDF_GRAYSCALE : 0);
+            PdfiumNative.FPDF_RenderPage(dc, page, x, y, width, height, rotation & 3, flags);
+            return true;
+        }
+        finally
+        {
+            if (page != IntPtr.Zero) PdfiumNative.FPDF_ClosePage(page);
+        }
+    }
+
+    /// <summary>
+    /// Prints a page as a bitmap of <paramref name="bitmapWidth"/> x <paramref name="bitmapHeight"/>
+    /// pixels, stretched onto the given device rectangle ("print as image").
+    /// </summary>
+    public unsafe bool PrintPageAsImage(IntPtr dc, int pageIndex, int x, int y, int width, int height, int rotation,
+        bool grayscale, int bitmapWidth, int bitmapHeight)
+    {
+        EnsurePdfiumThread();
+        if (IsDisposed || pageIndex < 0 || pageIndex >= PageCount || width <= 0 || height <= 0
+            || bitmapWidth <= 0 || bitmapHeight <= 0) return false;
+
+        IntPtr page = GetPage(pageIndex);
+        if (page == IntPtr.Zero) return false;
+
+        long stride = (long)bitmapWidth * 4;
+        long bufferSize = stride * bitmapHeight;
+        if (bufferSize > MaxBitmapBytes) return false;
+
+        IntPtr buffer = IntPtr.Zero;
+        IntPtr bitmap = IntPtr.Zero;
+        try
+        {
+            buffer = Marshal.AllocHGlobal((nint)bufferSize);
+            bitmap = PdfiumNative.FPDFBitmap_CreateEx(bitmapWidth, bitmapHeight, PdfiumNative.FPDFBitmap_BGRx, buffer, (int)stride);
+            if (bitmap == IntPtr.Zero) return false;
+            PdfiumNative.FPDFBitmap_FillRect(bitmap, 0, 0, bitmapWidth, bitmapHeight, 0xFFFFFFFF);
+            int flags = PdfiumNative.FPDF_ANNOT | PdfiumNative.FPDF_PRINTING | (grayscale ? PdfiumNative.FPDF_GRAYSCALE : 0);
+            PdfiumNative.FPDF_RenderPageBitmap(bitmap, page, 0, 0, bitmapWidth, bitmapHeight, rotation & 3, flags);
+            if (_form != IntPtr.Zero)
+                PdfiumNative.FPDF_FFLDraw(_form, bitmap, page, 0, 0, bitmapWidth, bitmapHeight, rotation & 3, flags);
+
+            var header = new Printing.PrintNative.BITMAPINFOHEADER
+            {
+                biSize = (uint)sizeof(Printing.PrintNative.BITMAPINFOHEADER),
+                biWidth = bitmapWidth,
+                biHeight = -bitmapHeight, // top-down
+                biPlanes = 1,
+                biBitCount = 32,
+            };
+            Printing.PrintNative.SetStretchBltMode(dc, Printing.PrintNative.HALFTONE);
+            Printing.PrintNative.SetBrushOrgEx(dc, 0, 0, IntPtr.Zero);
+            int lines = Printing.PrintNative.StretchDIBits(dc, x, y, width, height, 0, 0, bitmapWidth, bitmapHeight,
+                buffer, &header, Printing.PrintNative.DIB_RGB_COLORS, Printing.PrintNative.SRCCOPY);
+            return lines > 0;
+        }
+        finally
+        {
+            if (bitmap != IntPtr.Zero) PdfiumNative.FPDFBitmap_Destroy(bitmap);
+            if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    private void EvictPage(int index)
+    {
+        for (var node = _pageCache.First; node != null; node = node.Next)
+        {
+            if (node.Value.Index != index) continue;
+            _pageCache.Remove(node);
+            ClosePage(node.Value.Page);
+            return;
         }
     }
 

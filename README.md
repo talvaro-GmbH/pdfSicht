@@ -18,8 +18,20 @@ Portable WPF-Anwendung (.NET 10, C#): **eine EXE, etwa 8 MB**, keine Installatio
   die sichtbaren Ausschnitte in voller Auflösung gerendert (auch A0-Pläne bei 800 %).
 - Kennwortgeschützte PDFs, Formularfelder samt eingetragener Werte, gedrehte Seiten, gemischte Seitenformate.
 - Große Dokumente (1000+ Seiten): Gerendert werden nur die Seiten in der Nähe des sichtbaren Bereichs.
+- **Drucken** (Strg+P) mit eigenem Druckdialog nach dem Vorbild von Acrobat Reader und Word:
+  - Drucker samt **Eigenschaften** des Druckertreibers, Kopien (sortiert/unsortiert), Graustufen.
+  - Seitenbereich: alle, aktuelle Seite oder z. B. `1-3, 5, 8-`; nur gerade/ungerade Seiten, umgekehrte Reihenfolge.
+  - Seitengröße: *Anpassen*, *Tatsächliche Größe*, *Übergroße Seiten verkleinern* (Standard) oder eigener Maßstab in %.
+  - 1, 2, 4, 6, 9 oder 16 Seiten pro Blatt, optional mit Rahmen; Ausrichtung automatisch (querformatige Seiten werden
+    passend gedreht), Hoch- oder Querformat; Papierformat; beidseitiger Druck (lange/kurze Kante), wenn der Drucker es kann.
+  - **Vorschau** jedes Druckblatts mit bedruckbarem Bereich des Druckers.
+  - Gedruckt wird als Vektorgrafik direkt über PDFium (scharfe Schrift, kleine Druckaufträge); Formularfelder und
+    druckbare Kommentare werden mitgedruckt. Für Problemfälle gibt es *Als Bild drucken* (300 dpi).
+  - Bei „Microsoft Print to PDF“ & Co. fragt PdfSicht selbst nach dem Dateinamen. Die geöffnete Datei kann dabei nicht überschrieben werden.
+  - Druckbeschränkungen des Dokuments werden beachtet (kein Druck bzw. nur 150 dpi).
+  - Drucker und Optionen werden für das nächste Mal gemerkt (`HKCU\Software\PdfSicht\Print`).
 
-Bewusst nicht enthalten, damit das Tool schlank bleibt: Textauswahl und Suche, Drucken, Bearbeiten, Lesezeichen- oder Miniaturleiste.
+Bewusst nicht enthalten, damit das Tool schlank bleibt: Textauswahl und Suche, Bearbeiten, Lesezeichen- oder Miniaturleiste.
 
 ## Bauen
 
@@ -63,6 +75,7 @@ PdfSicht.exe --render in.pdf out.png [Seite] [Breite]
 | Taste | Funktion |
 |---|---|
 | Strg+O / Strg+N / Strg+W | Öffnen / neues Fenster / Fenster schließen |
+| Strg+P | Drucken (im Dialog: Bild ↑/↓ blättert die Vorschau, Enter druckt, Esc bricht ab) |
 | F5 | Neu laden (passiert bei Dateiänderungen automatisch) |
 | F11, Esc | Vollbild an / aus |
 | Bild ↑/↓, ←/→, Leertaste | Blättern |
@@ -82,8 +95,13 @@ src/PdfSicht/
   Pdfium/PdfiumDocument.cs   Dokument aus dem Speicher laden, Seiten(-ausschnitte) rendern
   PdfView.cs                 virtualisierte Seitenansicht (Layout in Gerätepixeln, Render-Queue, Zoom, Detailkacheln)
   MainWindow.xaml(.cs)       Fenster, Toolbar, Laden, Auto-Reload (FileSystemWatcher), Drag & Drop
+  PrintWindow.xaml(.cs)      Druckdialog mit Vorschau
+  Printing/PrintLayout.cs    Seitenbereich, Skalierung, Ausrichtung, Seiten pro Blatt (reine Logik)
+  Printing/PrintJob.cs       Druckauftrag: GDI-Druckerkontext, Kopien, Duplex-Leerseiten, Abbruch
+  Printing/Printer.cs        Drucker abfragen (Papierformate, Duplex, Farbe, Ränder), DEVMODE, Treiberdialog
+  Printing/PrintNative.cs    P/Invoke winspool/gdi32
   FileAssociation.cs         Registrierung als .pdf-Handler (HKCU)
-tests/PdfSicht.Harness/      Test-Harness: Engine-, Registry- und UI-Szenarien (Snapshots des eigenen Fensters)
+tests/PdfSicht.Harness/      Test-Harness: Engine-, Druck-, Registry- und UI-Szenarien (Snapshots des eigenen Fensters)
 tools/                       Skripte für Icon und Test-PDFs (Python: Pillow, PyMuPDF)
 ```
 
@@ -93,6 +111,16 @@ Tests ausführen:
 python tools\make_testpdfs.py testdata
 dotnet build tests\PdfSicht.Harness
 $env:HARNESS_MODE="unit"; $env:HARNESS_DATA="testdata"; tests\PdfSicht.Harness\bin\Debug\net10.0-windows\PdfSicht.Harness.exe
+```
+
+Die Drucktests senden echte Druckaufträge, aber ausschließlich an „Microsoft Print to PDF“ (Ausgabe in
+`%TEMP%\PdfSichtPrintTest`), und prüfen das erzeugte PDF. Andere Drucker werden nur abgefragt, nie bedruckt.
+Den Druckdialog testen UI-Skripte, z. B.:
+
+```powershell
+$env:HARNESS_MODE="ui"; $env:HARNESS_OUT="out"
+$env:HARNESS_SCRIPT="open:testdata\mehrseitig.pdf;wait:800;printdlg;dlgset:persheet=4;dlgexpect:sheets=10;dlgsnap:druck;dlgprint:out\druck.pdf|10"
+tests\PdfSicht.Harness\bin\Debug\net10.0-windows\PdfSicht.Harness.exe
 ```
 
 ## Lizenzen
